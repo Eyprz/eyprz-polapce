@@ -69,17 +69,19 @@ If several planes are possible, for example a dual-stack SR-MPLS headend with Pr
 The path concatenates shortest paths from the headend through each waypoint, in order, to the endpoint.
 By default, Pola uses each waypoint's node SID. The optional `sid` overrides that SID (an MPLS label for SR-MPLS or an IPv6 address for SRv6); it is not validated against the TED.
 For SRv6, the waypoint must still advertise an SRv6 SID.
-The overriding segment uses the endpoint behavior and SID structure of the waypoint's first SRv6 SID.
+For SRv6, the overriding SID replaces the waypoint's node SID: the section to the waypoint ends at the node before it, since the SID's locator already leads to the waypoint. SR-MPLS keeps the node SID in front of the label.
+The overriding segment uses the endpoint behavior and SID structure of its own TED entry (of the waypoint's first SRv6 SID when the TED does not have it); its NAI is the waypoint's node SID.
+When the last waypoint is the endpoint and its SRv6 `sid` is a SID the endpoint advertises (a decapsulation SID, for example), the path ends at that SID: no node SID of the endpoint follows it.
 
 ## How the path is computed
 
 CSPF runs Dijkstra's algorithm over the links of the selected plane, minimizing one metric. The result contains one node SID for each node after the headend:
 
 - SR-MPLS: the node's algorithm-0 Prefix-SID in the plane's address family.
-- SRv6: the node's advertised SRv6 SID.
+- SRv6: the node's End (or uN) SID; a node without one uses another of its SRv6 SIDs.
 
 If a node advertises multiple SIDs of the relevant type, Pola uses the first one received from GoBGP.
-For SRv6, the selection does not consider the SID's behavior or algorithm.
+For SRv6, End and uN SIDs (with their PSP / USP / USD flavors) come first; the selection does not consider the SID's algorithm.
 
 Consequences:
 

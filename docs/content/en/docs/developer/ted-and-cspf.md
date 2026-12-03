@@ -39,7 +39,7 @@ User-facing behavior is described in [Traffic Engineering Database]({{< ref "/do
 `pkg/cspf` runs Dijkstra over one plane and one metric type, with optional loose waypoints (`WithLooseSourceRouting`), and returns one node SID per hop.
 
 - SR-MPLS node SID: the first Prefix-SID for the plane's address family. Only algorithm-0 Prefix-SIDs are retained at ingestion, with at most one per prefix.
-- SRv6 node SID: the node's first SRv6 SID, regardless of behavior or algorithm.
+- SRv6 node SID: the node's first End or uN SID (`isEndpointBehavior`); a node without one uses its first SRv6 SID. The algorithm is not considered.
 - "First" follows the order in which GoBGP returned the elements.
 - The computation fails if any usable link leaving a settled node lacks the requested metric. It also fails if any node reached through a usable link from a settled node has no node SID, even if that node is not on the resulting path. A TE metric or delay of 0 is treated as missing.
 - The next node is selected by iterating a Go map. Since a predecessor is replaced only when a strictly lower cost is found, equal-cost ties are resolved nondeterministically.
