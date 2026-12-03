@@ -597,3 +597,38 @@ func TestAppendIfNotDuplicate(t *testing.T) {
 		})
 	}
 }
+
+func TestEndsAtSIDOfEndpoint(t *testing.T) {
+	t.Parallel()
+
+	sid := func(s string, behavior uint16) *table.LsSrv6SID {
+		return &table.LsSrv6SID{Sids: []string{s}, EndpointBehavior: table.EndpointBehavior{Behavior: behavior}}
+	}
+	ted := &table.LsTED{Nodes: map[string]*table.LsNode{
+		"W": {RouterID: "W", SRv6SIDs: []*table.LsSrv6SID{sid("2001:db8:1::", table.BehaviorEND)}},
+		"D": {RouterID: "D", SRv6SIDs: []*table.LsSrv6SID{nil, {Sids: []string{}}, sid("2001:db8:2:ff::1", 0x0012), sid("2001:db8:2:ff::3", 0x0012)}},
+	}}
+
+	tests := []struct {
+		name      string
+		waypoints []table.Waypoint
+		dst       string
+		scope     PathScope
+		want      bool
+	}{
+		{"a SID the endpoint advertises", []table.Waypoint{{RouterID: "W"}, {RouterID: "D", SID: "2001:db8:2:ff::3"}}, "D", cspfInternalTestScopeV6SRv6, true},
+		{"no waypoints", nil, "D", cspfInternalTestScopeV6SRv6, false},
+		{"SR-MPLS", []table.Waypoint{{RouterID: "D", SID: "16003"}}, "D", cspfInternalTestScopeV6SRMPLS, false},
+		{"last waypoint is not the endpoint", []table.Waypoint{{RouterID: "W", SID: "2001:db8:1::"}}, "D", cspfInternalTestScopeV6SRv6, false},
+		{"no explicit SID", []table.Waypoint{{RouterID: "D"}}, "D", cspfInternalTestScopeV6SRv6, false},
+		{"invalid SID", []table.Waypoint{{RouterID: "D", SID: cspfInternalTestInvalidSID}}, "D", cspfInternalTestScopeV6SRv6, false},
+		{"endpoint not in the TED", []table.Waypoint{{RouterID: cspfInternalTestGhostRouterID, SID: "2001:db8:2:ff::3"}}, cspfInternalTestGhostRouterID, cspfInternalTestScopeV6SRv6, false},
+		{"a SID the endpoint does not advertise (End.X)", []table.Waypoint{{RouterID: "D", SID: "2001:db8:2:e000::"}}, "D", cspfInternalTestScopeV6SRv6, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, endsAtSIDOfEndpoint(tt.waypoints, tt.dst, tt.scope, ted))
+		})
+	}
+}

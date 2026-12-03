@@ -134,8 +134,15 @@ func WithLooseSourceRouting(
 	fullList := []table.Segment{}
 	prev := src
 
-	// Append the destination without modifying the input slice.
-	allWaypoints := append(append([]table.Waypoint{}, waypoints...), table.Waypoint{RouterID: dst})
+	// Append the destination without modifying the input slice. When the last waypoint names an
+	// SRv6 SID that the destination advertises as its own (a decapsulation SID, say), the path
+	// already ends there: the destination's node segment after it would be one segment too many,
+	// and when the node has several such SIDs it may be another of them. Any other SID (an End.X,
+	// one not in the TED) leaves the destination section in place.
+	allWaypoints := append([]table.Waypoint{}, waypoints...)
+	if !endsAtSIDOfEndpoint(waypoints, dst, scope, ted) {
+		allWaypoints = append(allWaypoints, table.Waypoint{RouterID: dst})
+	}
 
 	for _, wp := range allWaypoints {
 		sectionSegs, seg, err := buildSectionSegments(prev, wp, metric, scope, ted, fullList)
@@ -149,6 +156,42 @@ func WithLooseSourceRouting(
 	}
 
 	return fullList, nil
+}
+
+// endsAtSIDOfEndpoint reports whether the last waypoint names an SRv6 SID that the endpoint dst
+// advertises itself, so that the segment list already ends at the endpoint (RFC 9256 Section 5.1:
+// a last segment advertised by the endpoint).
+func endsAtSIDOfEndpoint(waypoints []table.Waypoint, dst string, scope PathScope, ted *table.LsTED) bool {
+	if len(waypoints) == 0 || scope.Plane.DataPlane != table.DPSRv6 {
+		return false
+	}
+
+	last := waypoints[len(waypoints)-1]
+	if last.RouterID != dst || last.SID == "" {
+		return false
+	}
+
+	addr, err := netip.ParseAddr(last.SID)
+	if err != nil {
+		return false
+	}
+
+	node, ok := nodeInTED(ted.Nodes, dst)
+	if !ok {
+		return false
+	}
+
+	for _, srv6SID := range node.SRv6SIDs {
+		if srv6SID == nil || len(srv6SID.Sids) <= table.FirstSIDIndex {
+			continue
+		}
+
+		if a, err := netip.ParseAddr(srv6SID.Sids[table.FirstSIDIndex]); err == nil && a == addr.Unmap() {
+			return true
+		}
+	}
+
+	return false
 }
 
 func buildSectionSegments(

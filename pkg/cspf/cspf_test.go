@@ -733,6 +733,65 @@ func TestWithLooseSourceRouting(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("an explicit SRv6 SID on the destination ends the path", func(t *testing.T) {
+		t.Parallel()
+
+		const behaviorEndDT6 uint16 = 0x0012 // RFC 8986
+
+		s4, w4, d4 := srv6Node("S4", "2001:db8:4::"), srv6Node("W4", "2001:db8:5::"), srv6Node("D4", "2001:db8:6::")
+		// D4 advertises one decapsulation SID per substream and no End SID; the policy of substream 3
+		// must end at its own SID, not at the node segment (the first of them).
+		d4.SRv6SIDs = nil
+		for _, sid := range []string{"2001:db8:6:ff::1", "2001:db8:6:ff::2", "2001:db8:6:ff::3"} {
+			d4.SRv6SIDs = append(d4.SRv6SIDs, &table.LsSrv6SID{
+				Sids:             []string{sid},
+				EndpointBehavior: table.EndpointBehavior{Behavior: behaviorEndDT6},
+				SIDStructure:     &table.SIDStructure{LocalBlock: 32, LocalNode: 16, LocalFunc: 16},
+			})
+		}
+
+		connectV6(s4, w4, 1)
+		connectV6(w4, d4, 1)
+		ted := buildTED(s4, w4, d4)
+
+		waypoints := []table.Waypoint{{RouterID: "W4", SID: "2001:db8:5::"}, {RouterID: "D4", SID: "2001:db8:6:ff::3"}}
+		got, err := cspf.WithLooseSourceRouting("S4", "D4", waypoints, table.IGPMetric, scopeV6SRv6, ted)
+		require.NoError(t, err)
+		assert.Equal(t, []table.Segment{
+			srv6DefaultSeg("2001:db8:5::"),
+			table.SegmentSRv6{
+				Sid:       table.SRv6SID(netip.MustParseAddr("2001:db8:6:ff::3")),
+				LocalAddr: netip.MustParseAddr("2001:db8:6:ff::1"),
+				Behavior:  behaviorEndDT6,
+				Structure: &table.SIDStructure{LocalBlock: 32, LocalNode: 16, LocalFunc: 16},
+			},
+		}, got)
+	})
+
+	t.Run("an explicit SRv6 SID on the destination that it does not advertise keeps the destination section", func(t *testing.T) {
+		t.Parallel()
+
+		s5, w5, d5 := srv6Node("S5", "2001:db8:7::"), srv6Node("W5", "2001:db8:8::"), srv6Node("D5", "2001:db8:9::")
+		connectV6(s5, w5, 1)
+		connectV6(w5, d5, 1)
+		ted := buildTED(s5, w5, d5)
+
+		// An End.X-like SID of D5 (not among its node SIDs): the path leaves D5 and must come back.
+		waypoints := []table.Waypoint{{RouterID: "D5", SID: "2001:db8:9:e000::"}}
+		got, err := cspf.WithLooseSourceRouting("S5", "D5", waypoints, table.IGPMetric, scopeV6SRv6, ted)
+		require.NoError(t, err)
+		assert.Equal(t, []table.Segment{
+			srv6DefaultSeg("2001:db8:8::"),
+			table.SegmentSRv6{
+				Sid:       table.SRv6SID(netip.MustParseAddr("2001:db8:9:e000::")),
+				LocalAddr: netip.MustParseAddr("2001:db8:9::"),
+				Behavior:  table.BehaviorEND,
+				Structure: &table.SIDStructure{LocalBlock: 32, LocalNode: 16, LocalFunc: 16},
+			},
+			srv6DefaultSeg("2001:db8:9::"),
+		}, got)
+	})
+
 	t.Run("an explicit SR-MPLS waypoint SID that differs from the node's default is kept as a separate segment", func(t *testing.T) {
 		t.Parallel()
 
