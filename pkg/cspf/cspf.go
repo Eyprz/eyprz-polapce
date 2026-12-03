@@ -205,7 +205,7 @@ func buildExplicitWaypointSegment(node *table.LsNode, explicitSID string, scope 
 			return nil, invalidInputf("explicit SID %q must be an IPv6 SRv6 SID: %w", explicitSID, err)
 		}
 
-		seg, err := table.NewSegmentSRv6WithNodeInfo(sid, node)
+		seg, err := table.NewSegmentSRv6FromTED(sid, node)
 		if err != nil {
 			return nil, topologyLimitationf(reasonTEDDataIncomplete, "%w", err)
 		}

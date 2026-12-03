@@ -347,20 +347,40 @@ func (n *LsNode) nodeSegmentSRMPLS(af AddressFamily) (Segment, error) {
 }
 
 func (n *LsNode) nodeSegmentSRv6() (Segment, error) {
+	// The node segment is the node's End SID (or uN SID). Service SIDs (End.X, End.DT6, SR-aware
+	// functions, ...) only serve as a fallback for a node that advertises no End SID, such as an
+	// egress node with only a decapsulation SID. The SIDs arrive in no stable order.
+	var fallback *LsSrv6SID
+
 	for _, srv6SID := range n.SRv6SIDs {
-		if len(srv6SID.Sids) <= FirstSIDIndex {
+		if srv6SID == nil || len(srv6SID.Sids) <= FirstSIDIndex {
 			continue
 		}
 
-		sid, err := ParseSRv6SID(srv6SID.Sids[FirstSIDIndex])
-		if err != nil {
-			return nil, fmt.Errorf("SRv6 SID %q is invalid: %w", srv6SID.Sids[FirstSIDIndex], err)
+		if isEndpointBehavior(srv6SID.EndpointBehavior.Behavior) {
+			return n.segmentOfSRv6SID(srv6SID)
 		}
 
-		return NewSegmentSRv6WithNodeInfo(sid, n)
+		if fallback == nil {
+			fallback = srv6SID
+		}
+	}
+
+	if fallback != nil {
+		return n.segmentOfSRv6SID(fallback)
 	}
 
 	return nil, errors.New("node doesn't have a Node SID")
+}
+
+// segmentOfSRv6SID is the segment of one SRv6 SID the node advertises.
+func (n *LsNode) segmentOfSRv6SID(srv6SID *LsSrv6SID) (Segment, error) {
+	sid, err := ParseSRv6SID(srv6SID.Sids[FirstSIDIndex])
+	if err != nil {
+		return nil, fmt.Errorf("SRv6 SID %q is invalid: %w", srv6SID.Sids[FirstSIDIndex], err)
+	}
+
+	return NewSegmentSRv6FromTED(sid, n)
 }
 
 // candidatePlanes lists the valid (family, data plane) combinations.

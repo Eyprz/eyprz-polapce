@@ -243,6 +243,15 @@ const (
 	BehaviorOpaque uint16 = 0xFFFF
 )
 
+// isEndpointBehavior reports whether behavior is the Endpoint behavior ("End", RFC 8986 Section 4.1,
+// the SRv6 instantiation of a Prefix-SID) with its PSP / USP / USD flavors (codes 1-4 and 28-31), or
+// its NEXT-CSID flavor uN (RFC 9800): the behaviors that can serve as a node segment.
+func isEndpointBehavior(behavior uint16) bool {
+	return (behavior >= BehaviorEND && behavior <= 0x0004) ||
+		(behavior >= 0x001C && behavior <= 0x001F) ||
+		(behavior >= BehaviorUNFirst && behavior <= BehaviorUNLast)
+}
+
 // IsUSidBehavior reports whether behavior is a uN or uA behavior.
 func IsUSidBehavior(behavior uint16) bool {
 	return (behavior >= BehaviorUNFirst && behavior <= BehaviorUNLast) ||
@@ -339,36 +348,45 @@ func NewSegmentSRv6(sid SRv6SID) SegmentSRv6 {
 	}
 }
 
-// NewSegmentSRv6WithNodeInfo creates a new SRv6 segment with the given SID and enriches it with node information from the TED.
-func NewSegmentSRv6WithNodeInfo(sid SRv6SID, n *LsNode) (SegmentSRv6, error) {
+// NewSegmentSRv6FromTED creates a new SRv6 segment with the given SID and fills its local address,
+// endpoint behavior and SID structure (RFC 9603 Section 4.3.1) from the TED entry of that SID on node
+// n, or from the node's first SRv6 SID when the node does not advertise it.
+func NewSegmentSRv6FromTED(sid SRv6SID, n *LsNode) (SegmentSRv6, error) {
 	seg := SegmentSRv6{
 		Sid: sid,
 	}
 
-	var found bool
+	// Take the attributes from the TED entry of this SID; a SID the node does not advertise gets
+	// those of the node's first SID, as before.
+	var entry *LsSrv6SID
 
 	for _, srv6SID := range n.SRv6SIDs {
 		if srv6SID == nil || len(srv6SID.Sids) == 0 {
 			continue
 		}
 
-		addr, err := netip.ParseAddr(srv6SID.Sids[FirstSIDIndex])
+		if entry == nil {
+			entry = srv6SID
+		}
+
+		if addr, err := netip.ParseAddr(srv6SID.Sids[FirstSIDIndex]); err == nil && addr == netip.Addr(sid) {
+			entry = srv6SID
+
+			break
+		}
+	}
+
+	found := entry != nil
+	if found {
+		addr, err := netip.ParseAddr(entry.Sids[FirstSIDIndex])
 		if err != nil {
-			return seg, fmt.Errorf("SRv6 SID %q is invalid: %w", srv6SID.Sids[FirstSIDIndex], err)
+			return seg, fmt.Errorf("SRv6 SID %q is invalid: %w", entry.Sids[FirstSIDIndex], err)
 		}
 
 		seg.LocalAddr = addr
-
-		seg.Structure = srv6SID.SIDStructure.Clone()
-		seg.Behavior = srv6SID.EndpointBehavior.Behavior
-
-		if IsUSidBehavior(srv6SID.EndpointBehavior.Behavior) {
-			seg.USid = true
-		}
-
-		found = true
-
-		break
+		seg.Structure = entry.SIDStructure.Clone()
+		seg.Behavior = entry.EndpointBehavior.Behavior
+		seg.USid = IsUSidBehavior(entry.EndpointBehavior.Behavior)
 	}
 
 	if !found {
